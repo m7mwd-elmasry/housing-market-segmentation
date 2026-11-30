@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+.env
+.DS_Store
+.vscode/
+.idea/
+*.egg-info/
+build/
+dist/
+data/raw/*
+!data/raw/.gitkeep
+*.csv.zip
+

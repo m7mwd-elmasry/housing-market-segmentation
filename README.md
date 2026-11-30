@@ -47,6 +47,10 @@ results/    metrics tables, plots, figures
 - One topic per PR, with a short description of what changed.
 - At least one review. Mahmoud merges.
 
+## Contributing
+
+All team members must work on separate branches and open pull requests into `main`. Direct pushes to `main` are not part of the workflow. Read [CONTRIBUTING.md](CONTRIBUTING.md) before starting a task. New pull requests use the repository template under `.github/`.
+
 ## Setup
 ```
 pip install -r requirements.txt

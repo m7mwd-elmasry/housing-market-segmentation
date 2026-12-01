@@ -6,7 +6,7 @@ This repository uses a pull-request workflow. The `main` branch is the shared, s
 
 1. Read the project responsibilities and dependencies in [README.md](README.md).
 2. Check with the team before changing shared preprocessing, feature definitions, or dataset files.
-3. Do not start model implementation until the final feature matrix is merged into `main`, unless the team explicitly agrees on a separate task.
+3. Do not start model implementation until Jana's final feature matrix is merged into `main`, unless the team explicitly agrees on a separate task.
 
 ## Branch rules
 
@@ -14,7 +14,9 @@ This repository uses a pull-request workflow. The `main` branch is the shared, s
 - Start each task from the latest `origin/main`.
 - Use one branch per task and one topic per pull request.
 - Use descriptive branch names:
+  - `feature/dataset-documentation`
   - `feature/data-cleaning`
+  - `feature/encoding-scaling`
   - `feature/feature-matrix`
   - `feature/eda`
   - `feature/kmeans-agglomerative`
@@ -48,9 +50,10 @@ git push -u origin feature/your-task
 
 ## Project-specific dependencies
 
-- Jana's cleaning work must be merged before Youssef finalizes the shared feature matrix.
-- Youssef's feature-matrix PR must be merged before model implementations are finalized.
-- DBSCAN, GMM, K-Means, Agglomerative, and GUI work can proceed in parallel after the feature-matrix contract is agreed and merged.
+- Youssef is responsible for dataset sourcing/preparation and dataset documentation. He is also studying the GMM algorithm conceptually; GMM implementation is not part of his assignment.
+- Jana owns data cleaning, categorical encoding, feature scaling, and the final shared feature matrix.
+- Jana's preprocessing and feature-matrix work must be merged before model implementations are finalized.
+- DBSCAN and GMM (Mahmoud), K-Means and Agglomerative Clustering (Rana), and the GUI (Rana) can proceed after the feature-matrix contract is agreed and merged.
 - Evaluation/tuning should use the agreed data split and feature matrix. Do not independently recreate preprocessing or silently change the feature columns.
 - Cluster interpretation and the final presentation should use the merged model/evaluation results.
 

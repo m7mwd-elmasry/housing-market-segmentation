@@ -35,7 +35,7 @@ git pull
 git switch -c feature/your-task 
 git add .
 git commit -m "Add <short description>"
-git push -u origin dataset/dataclean_and_eda
+git push -u origin name/name
 ```
 
 ## Pull request rules

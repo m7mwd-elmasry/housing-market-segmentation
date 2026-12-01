@@ -30,12 +30,14 @@ Example:
 
 ```bash
 git switch main
-git pull origin main
-git switch -c feature/your-task
-# make and test your changes
-git add <your-files>
+git status
+git pull
+
+#upload last update to repo
+git switch -c feature/your-task 
+git add .
 git commit -m "Add <short description>"
-git push -u origin feature/your-task
+git push
 ```
 
 ## Pull request rules

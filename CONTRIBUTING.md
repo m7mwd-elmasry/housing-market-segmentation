@@ -35,7 +35,7 @@ git pull
 git switch -c feature/your-task 
 git add .
 git commit -m "Add <short description>"
-git push -u origin feature/your-task
+git push
 ```
 
 ## Pull request rules

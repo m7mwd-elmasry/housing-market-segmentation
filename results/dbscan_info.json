@@ -1,0 +1,25 @@
+{
+  "status": "preliminary",
+  "model": "DBSCAN",
+  "rows": 5866,
+  "features": 145,
+  "features_hash": "a06deff7076e5282785b22dda69250447719e8fec44e543a61282dcc5fe92964",
+  "cleaned_hash": "cb2bad2c2230cc8d5ab3e0278b13050aecc21dfa1a11546e148d2b712da996cf",
+  "min_samples": [
+    5,
+    10,
+    15
+  ],
+  "eps_quantiles": [
+    0.85,
+    0.9,
+    0.95,
+    0.98
+  ],
+  "notes": [
+    "Uses the shared prepared feature matrix without repeating preprocessing.",
+    "Noise points are labelled -1.",
+    "Internal metrics exclude noise points.",
+    "Results are separate from existing K-Means/Agglomerative outputs."
+  ]
+}

@@ -82,7 +82,7 @@ def result_files(name):
 
 def check_sizes(units):
     raw = pd.read_csv(RAW_FILE, usecols=['Model'], low_memory=False).loc[units.index]
-    size = pd.to_numeric(raw['Model'].str.extract(r'(\d{2,3}(?:\.\d+)?)\s*$')[0], errors='coerce')
+    size = pd.to_numeric(raw['Model'].astype('string').str.extract(r'(\d{2,3}(?:\.\d+)?)\s*$')[0], errors='coerce')
     size = size[size.between(40, 600)]
     if size.empty:
         return 'not checked'
@@ -102,15 +102,23 @@ def make_settings(model, scores, info):
         data['column'] = [f'{MODELS[model]}_k{k}' for k in data['k']]
         data['setting'] = [f'k = {k}' for k in data['k']]
         data['n_clusters'] = data['k']
-        chosen = f"{MODELS[model]}_k{info['chosen_k']}"
+        chosen = None if info.get('chosen_k') is None else f"{MODELS[model]}_k{info['chosen_k']}"
     elif model == 'GMM':
         data['column'] = [f'gmm_components_{k}' for k in data['n_components']]
         data['setting'] = [f'{k} components' for k in data['n_components']]
+        if 'n_clusters' not in data:
+            data['n_clusters'] = data['n_components']
         chosen = info.get('chosen')
     else:
         data = data.sort_values(['min_samples', 'eps'])
         data['column'] = data['name']
-        data['setting'] = [f'eps {eps:.2f}, min_samples {m}' for eps, m in zip(data['eps'], data['min_samples'])]
+        for digits in (2, 4, 6):
+            data['setting'] = [f'eps {eps:.{digits}f}, min_samples {m}'
+                               for eps, m in zip(data['eps'], data['min_samples'])]
+            if data['setting'].is_unique:
+                break
+        if not data['setting'].is_unique:
+            data['setting'] = data['column']
         chosen = info.get('chosen')
     if 'noise_ratio' not in data:
         data['noise_ratio'] = 0.0
@@ -210,14 +218,13 @@ def summarize(data, show_size):
     return pd.DataFrame(rows)
 
 
-def profile(data, show_size):
+def profile(data, all_units, show_size):
     features = {'Median price (M)': lambda g: g['Price'].median() / 1_000_000}
     if show_size:
         features['Median BUA'] = lambda g: g['BUA'].median()
         features['Garden %'] = lambda g: share(g['Garden_Area'])
-    features['Land %'] = lambda g: share(g['Land_Area'])
-    features['Roof %'] = lambda g: share(g['Roof_Area'])
-    for col, name in [('Garage Area  (Pricing Structure)', 'Garage %'),
+    for col, name in [('Land_Area', 'Land %'), ('Roof_Area', 'Roof %'),
+                      ('Garage Area  (Pricing Structure)', 'Garage %'),
                       ('Pergola Area  (Pricing Structure)', 'Pergola %')]:
         if col in data:
             features[name] = lambda g, col=col: share(g[col])
@@ -229,7 +236,7 @@ def profile(data, show_size):
     groups = sorted(data.groupby('cluster'), key=lambda item: (item[0] == -1, item[0]))
     rows = {cluster_name(cluster): {name: get(group) for name, get in features.items()}
             for cluster, group in groups}
-    rows['All units'] = {name: get(data) for name, get in features.items()}
+    rows['All units'] = {name: get(all_units) for name, get in features.items()}
     return pd.DataFrame(rows).T
 
 
@@ -257,20 +264,28 @@ def compare_models(settings, infos):
             'Smallest cluster': int(best['smallest_cluster']),
         })
     table = pd.DataFrame(rows)
-    scored = table.dropna(subset=['Silhouette']) if 'Silhouette' in table else table.iloc[0:0]
-    scored = scored[scored['Noise %'] == 0]
     better = {}
-    if len(scored) > 1:
-        better = {'Silhouette': scored.loc[scored['Silhouette'].idxmax(), 'Model'],
-                  'Davies-Bouldin': scored.loc[scored['Davies-Bouldin'].idxmin(), 'Model'],
-                  'Calinski-Harabasz': scored.loc[scored['Calinski-Harabasz'].idxmax(), 'Model']}
+    if 'Noise %' not in table:
+        return table, better
+    scored = table[table['Noise %'] == 0]
+    for score, higher in [('Silhouette', True), ('Davies-Bouldin', False), ('Calinski-Harabasz', True)]:
+        values = scored.dropna(subset=[score])
+        if len(values) < 2:
+            continue
+        top = values[score].max() if higher else values[score].min()
+        winners = values.loc[values[score] == top, 'Model'].tolist()
+        better[score] = winners[0] if len(winners) == 1 else 'tie (' + ', '.join(winners) + ')'
     return table, better
 
 
 def model_agreement(labels, infos):
     chosen = {model: info['chosen_column'] for model, info in infos.items() if info['chosen_column']}
-    return {(first, second): adjusted_rand_score(labels[chosen[first]], labels[chosen[second]])
-            for first, second in combinations(chosen, 2)}
+    agreement = {}
+    for first, second in combinations(chosen, 2):
+        a, b = labels[chosen[first]], labels[chosen[second]]
+        keep = (a != -1) & (b != -1)
+        agreement[(first, second)] = adjusted_rand_score(a[keep], b[keep]) if keep.sum() > 1 else np.nan
+    return agreement
 
 
 def read_price(text):
@@ -577,7 +592,12 @@ class App(tk.Tk):
         data['cluster'] = data['cluster'].map(cluster_name)
         if not self.show_size:
             data = data.drop(columns=HIDDEN_DETAILS, errors='ignore')
-        data.to_csv(path, index_label='row_id')
+        try:
+            data.to_csv(path, index_label='row_id')
+        except OSError as error:
+            messagebox.showerror("Couldn't save the table",
+                                 f'{error}\n\nIf the file is open in another program, close it and try again.')
+            return
         messagebox.showinfo('Table saved', f'Saved {len(data):,} units to:\n{path}')
 
     def draw_tab(self):
@@ -594,7 +614,7 @@ class App(tk.Tk):
             self.profile_canvas.draw()
             return
 
-        table = profile(self.filtered, self.show_size)
+        table = profile(self.filtered, self.units, self.show_size)
         base = table.loc['All units']
         difference = table - base
         largest = difference.drop(index='All units').abs().max().replace(0, np.nan)
@@ -606,14 +626,18 @@ class App(tk.Tk):
         for row in range(table.shape[0]):
             for column in range(table.shape[1]):
                 value = table.iat[row, column]
+                name = table.columns[column]
                 if pd.isna(value):
                     text = '-'
-                elif 'year' in table.columns[column]:
+                elif 'year' in name:
                     text = f'{value:.0f}'
+                elif 'price' in name:
+                    text = f'{value:,.2f}'
+                elif '%' in name:
+                    text = f'{value:.0f}%'
                 else:
-                    text = f'{value:,.0f}' if abs(value) >= 100 else f'{value:,.1f}'
-                ax.text(column, row, text, ha='center', va='center', fontsize=size,
-                        color='white' if abs(colors.iat[row, column]) > 0.6 else '#222222')
+                    text = f'{value:,.0f}' if abs(value) >= 99.95 else f'{value:,.1f}'
+                ax.text(column, row, text, ha='center', va='center', fontsize=size, color='#222222')
         ax.set_xticks(range(table.shape[1]), table.columns, fontsize=9)
         ax.set_yticks(range(table.shape[0]), [str(name) for name in table.index], fontsize=size)
         ax.xaxis.tick_top()
@@ -725,9 +749,16 @@ class App(tk.Tk):
             lines.append('Better on each score (models with no noise): '
                          + ', '.join(f'{score}: {model}' for score, model in better.items())
                          + '. Silhouette and Calinski-Harabasz: higher is better. Davies-Bouldin: lower is better.')
-        lines.append("DBSCAN isn't in that line, because its scores leave out its noise units. Check its Noise % too.")
-        lines.append('Agreement between chosen results (ARI): '
-                     + ', '.join(f'{first} - {second}: {value:.2f}' for (first, second), value in agreement.items()))
+        noisy = table.loc[table['Noise %'] > 0, 'Model'].tolist() if 'Noise %' in table else []
+        if noisy:
+            lines.append(f"{', '.join(noisy)} {'is' if len(noisy) == 1 else 'are'} left out of that line, "
+                         'because the scores leave out noise units. Check the Noise % too.')
+        if agreement:
+            lines.append('Agreement between chosen results (ARI, without noise units): '
+                         + ', '.join(f'{first} - {second}: {format_value(round(value, 2))}'
+                                     for (first, second), value in agreement.items()))
+        else:
+            lines.append('Agreement between chosen results (ARI): needs at least 2 models with a chosen result.')
         self.compare_text.config(text='\n'.join(lines))
 
         left, right = self.compare_figure.subplots(1, 2)

@@ -40,7 +40,7 @@ If any of them are missing, it shows a message.
 
 **How to read the scores:** the button at the top right explains silhouette, Davies-Bouldin, Calinski-Harabasz, ARI and noise.
 
-**Compare models tab:** the chosen result of each model with its scores, the noise percentage, which model is better on each score, and how similar the chosen results are (ARI). There's a chart of the silhouette by number of clusters for K-Means, Agglomerative and GMM, and a chart of all DBSCAN settings by noise percentage and silhouette.
+**Compare models tab:** the chosen result of each model with its scores, the noise percentage, which model is better on each score (or a tie), and how similar the chosen results are (ARI, leaving out noise units). There's a chart of the silhouette by number of clusters for K-Means, Agglomerative and GMM, and a chart of all DBSCAN settings by noise percentage and silhouette.
 
 ## How the models are compared
 

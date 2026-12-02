@@ -11,7 +11,7 @@ This is a simple desktop app to explore and compare the clusters from all four m
 From the repo folder:
 
 ```bash
-python -m pip install -r src/requirements.txt
+python -m pip install pandas matplotlib scikit-learn
 python src/gui.py
 ```
 

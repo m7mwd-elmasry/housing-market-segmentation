@@ -9,16 +9,17 @@ import pandas as pd
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 from sklearn.decomposition import PCA
+from sklearn.metrics import adjusted_rand_score
 
 ROOT = Path(__file__).resolve().parents[1]
 CLEANED_FILE = ROOT / 'data' / 'clean' / 'cleaned_data.csv'
 FEATURES_FILE = ROOT / 'data' / 'clean' / 'prepared_features.csv'
-LABELS_FILE = ROOT / 'results' / 'cluster_labels.csv'
-SCORES_FILE = ROOT / 'results' / 'clustering_scores.csv'
-INFO_FILE = ROOT / 'results' / 'clustering_info.json'
+RAW_FILE = ROOT / 'data' / 'realestate dataset.csv'
+RESULTS_DIR = ROOT / 'results'
 
 MODELS = {'K-Means': 'kmeans', 'Agglomerative': 'agglomerative'}
 MAX_ROWS = 500
+MIN_BUA_MATCH = 0.95
 BLUE = '#2a78d6'
 ORANGE = '#eb6834'
 DARK = '#1f3a5f'
@@ -57,32 +58,60 @@ def file_hash(path):
     return hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
 
 
+def result_files(name):
+    return [RESULTS_DIR / f'{name}_{part}' for part in ['labels.csv', 'scores.csv', 'info.json']]
+
+
+def check_sizes(units):
+    raw = pd.read_csv(RAW_FILE, usecols=['Model'], low_memory=False).loc[units.index]
+    size = pd.to_numeric(raw['Model'].str.extract(r'(\d{2,3}(?:\.\d+)?)\s*$')[0], errors='coerce')
+    size = size[size.between(40, 600)]
+    if size.empty:
+        return 'not checked'
+
+    bua_match = (units.loc[size.index, 'BUA'] - size).abs() <= 2
+    garden_match = (units.loc[size.index, 'Garden_Area'] - size).abs() <= 2
+    if (garden_match & ~bua_match).any():
+        return 'possible swap'
+    if bua_match.mean() >= MIN_BUA_MATCH:
+        return 'no swap found'
+    return 'not clear'
+
+
 def load_data():
-    files = [CLEANED_FILE, FEATURES_FILE, LABELS_FILE, SCORES_FILE, INFO_FILE]
+    files = [CLEANED_FILE, FEATURES_FILE, RAW_FILE]
+    for name in MODELS.values():
+        files += result_files(name)
     missing = [file.name for file in files if not file.exists()]
     if missing:
         raise ValueError('Missing files: ' + ', '.join(missing) +
-                         '\n\nPull the latest data and run kmeans_agglomerative.ipynb.')
+                         '\n\nPull the latest data and run kmeans.ipynb and agglomerative.ipynb.')
 
-    info = json.loads(INFO_FILE.read_text(encoding='utf-8'))
-    if (info['features_hash'] != file_hash(FEATURES_FILE)
-            or info['cleaned_hash'] != file_hash(CLEANED_FILE)):
-        raise ValueError('The data has changed.\n\nRun kmeans_agglomerative.ipynb again.')
-
+    features_hash = file_hash(FEATURES_FILE)
+    cleaned_hash = file_hash(CLEANED_FILE)
     units = pd.read_csv(CLEANED_FILE, index_col='row_id')
     missing = [col for col in REQUIRED_COLUMNS if col not in units]
     if missing:
         raise ValueError('Missing columns in cleaned_data.csv: ' + ', '.join(missing))
 
-    labels = pd.read_csv(LABELS_FILE, index_col='row_id')
-    scores = pd.read_csv(SCORES_FILE)
-    if not units.index.is_unique or not units.index.equals(labels.index):
-        raise ValueError("The labels don't match the units.\n\n"
-                         'Run kmeans_agglomerative.ipynb again.')
+    labels, scores, infos = [], [], {}
+    for model, name in MODELS.items():
+        labels_file, scores_file, info_file = result_files(name)
+        info = json.loads(info_file.read_text(encoding='utf-8'))
+        if info['features_hash'] != features_hash or info['cleaned_hash'] != cleaned_hash:
+            raise ValueError(f'The data has changed since the {model} results were saved.'
+                             f'\n\nRun {name}.ipynb again.')
+        model_labels = pd.read_csv(labels_file, index_col='row_id')
+        if not units.index.is_unique or not units.index.equals(model_labels.index):
+            raise ValueError(f"The {model} labels don't match the units.\n\nRun {name}.ipynb again.")
+        labels.append(model_labels)
+        scores.append(pd.read_csv(scores_file))
+        infos[model] = info
 
     for col in ['Project', 'Park_or_Cluster', 'Phase_or_Stage', 'Unit_Type']:
         units[col] = units[col].fillna('Not recorded').astype(str)
-    return units, labels, scores, info
+    size_check = check_sizes(units)
+    return units, pd.concat(labels, axis=1), pd.concat(scores, ignore_index=True), infos, size_check
 
 
 def make_map():
@@ -128,6 +157,25 @@ def summarize(data, show_size):
     return pd.DataFrame(rows)
 
 
+def compare_models(scores, infos):
+    rows = []
+    for model, info in infos.items():
+        best = scores[(scores['model'] == model) & (scores['k'] == info['chosen_k'])].iloc[0]
+        rows.append({
+            'Model': model,
+            'Chosen k': info['chosen_k'],
+            'Silhouette': round(best['silhouette'], 3),
+            'Davies-Bouldin': round(best['davies_bouldin'], 3),
+            'Calinski-Harabasz': round(best['calinski_harabasz'], 1),
+            'Smallest cluster': int(best['smallest_cluster']),
+        })
+    table = pd.DataFrame(rows)
+    better = {'Silhouette': table.loc[table['Silhouette'].idxmax(), 'Model'],
+              'Davies-Bouldin': table.loc[table['Davies-Bouldin'].idxmin(), 'Model'],
+              'Calinski-Harabasz': table.loc[table['Calinski-Harabasz'].idxmax(), 'Model']}
+    return table, better
+
+
 def read_price(text):
     if not text.strip():
         return None
@@ -146,18 +194,19 @@ def format_value(value):
 
 
 class App(tk.Tk):
-    def __init__(self, units, labels, scores, info):
+    def __init__(self, units, labels, scores, infos, size_check):
         super().__init__()
         self.units = units
         self.labels = labels
         self.scores = scores
-        self.info = info
-        self.show_size = info['size_check'] == 'no swap found'
+        self.infos = infos
+        self.size_check = size_check
+        self.show_size = size_check == 'no swap found'
         self.sort_column = None
         self.descending = False
+        self.last_prices = ('', '')
         self.points, self.variance = make_map()
         self.zoom = max(1, self.winfo_fpixels('1i') / 96)
-        self.last_prices = ('', '')
 
         self.title('Housing Market Segmentation')
         width = min(self.resize(1200), self.winfo_screenwidth() - self.resize(40))
@@ -174,8 +223,8 @@ class App(tk.Tk):
         self.status = ttk.Label(self, padding=(10, 4))
         self.status.pack(side='bottom', fill='x')
         self.create_tabs()
-        self.draw_scores()
-        self.change_clusters()
+        self.draw_comparison()
+        self.change_model()
 
     def resize(self, value):
         return int(value * self.zoom)
@@ -198,7 +247,7 @@ class App(tk.Tk):
         header.pack(fill='x')
         tk.Label(header, text='Housing Market Segmentation', bg=DARK, fg='white',
                  font=(FONT, 15, 'bold')).pack(side='left')
-        tk.Label(header, text='Explore groups of similar properties', bg=DARK, fg='white',
+        tk.Label(header, text='Explore and compare groups of similar properties', bg=DARK, fg='white',
                  font=(FONT, 10)).pack(side='right')
 
     def create_totals(self):
@@ -217,10 +266,10 @@ class App(tk.Tk):
 
     def create_warning(self):
         text = ''
-        if self.info['status'] != 'final':
+        if any(info['status'] != 'final' for info in self.infos.values()):
             text += 'These results are preliminary. '
         if not self.show_size:
-            text += (f"Size check: {self.info['size_check']}. BUA and garden are hidden, "
+            text += (f'Size check: {self.size_check}. BUA and garden are hidden, '
                      'but they still affect the clusters.')
         if text:
             tk.Label(self, text=text, bg='#fff3cd', fg='#4d3b00', anchor='w',
@@ -231,19 +280,18 @@ class App(tk.Tk):
         frame.pack(fill='x')
 
         self.model = tk.StringVar(value='K-Means')
-        self.k = tk.StringVar(value=str(self.info['chosen_k']))
+        self.k = tk.StringVar()
         self.cluster = tk.StringVar(value='All')
         self.project = tk.StringVar(value='All')
         self.unit_type = tk.StringVar(value='All')
         self.min_price = tk.StringVar()
         self.max_price = tk.StringVar()
 
-        k_values = [str(k) for k in sorted(self.scores['k'].unique())]
         projects = ['All'] + sorted(self.units['Project'].unique())
         types = ['All'] + sorted(self.units['Unit_Type'].unique())
 
-        self.create_dropdown(frame, 0, 'Model', self.model, list(MODELS), 13, self.change_clusters)
-        self.create_dropdown(frame, 1, 'k', self.k, k_values, 4, self.change_clusters)
+        self.create_dropdown(frame, 0, 'Model', self.model, list(MODELS), 13, self.change_model)
+        self.k_box = self.create_dropdown(frame, 1, 'k', self.k, [], 4, self.change_clusters)
         self.cluster_box = self.create_dropdown(frame, 2, 'Cluster', self.cluster, ['All'], 6, self.refresh)
         self.create_dropdown(frame, 3, 'Project', self.project, projects, 22, self.refresh)
         self.create_dropdown(frame, 4, 'Unit type', self.unit_type, types, 18, self.refresh)
@@ -271,11 +319,11 @@ class App(tk.Tk):
         segments = ttk.Frame(self.tabs, padding=8)
         self.map_tab = ttk.Frame(self.tabs, padding=8)
         properties = ttk.Frame(self.tabs, padding=8)
-        choose_k = ttk.Frame(self.tabs, padding=8)
+        compare = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(segments, text='Segments')
         self.tabs.add(self.map_tab, text='Cluster map')
         self.tabs.add(properties, text='Properties')
-        self.tabs.add(choose_k, text='Choosing k')
+        self.tabs.add(compare, text='Compare models')
 
         self.summary_table = self.create_table(segments, 5)
         ttk.Label(segments, text='Amenity %: units with an area above 0, out of units where it is recorded. '
@@ -290,8 +338,10 @@ class App(tk.Tk):
         self.unit_table = self.create_table(properties, 15, True)
         self.unit_table.bind('<Double-1>', self.open_unit)
         self.unit_table.bind('<Return>', self.open_unit)
-        self.score_table = self.create_table(choose_k, 5)
-        self.score_figure, self.score_canvas = self.create_chart(choose_k)
+        self.compare_table = self.create_table(compare, 3)
+        self.compare_text = ttk.Label(compare, justify='left')
+        self.compare_text.pack(anchor='w', pady=(4, 0))
+        self.compare_figure, self.compare_canvas = self.create_chart(compare)
 
     def create_table(self, parent, height, expand=False):
         frame = ttk.Frame(parent)
@@ -324,10 +374,16 @@ class App(tk.Tk):
             table.insert('', 'end', values=[format_value(value) for value in row],
                          tags=('odd',) if number % 2 else ())
 
+    def change_model(self):
+        model = self.model.get()
+        k_values = sorted(self.scores.loc[self.scores['model'] == model, 'k'])
+        self.k_box['values'] = [str(k) for k in k_values]
+        self.k.set(str(self.infos[model]['chosen_k']))
+        self.change_clusters()
+
     def change_clusters(self):
         k = int(self.k.get())
-        model = MODELS[self.model.get()]
-        self.units['cluster'] = self.labels[f'{model}_k{k}']
+        self.units['cluster'] = self.labels[f'{MODELS[self.model.get()]}_k{k}']
         self.cluster_box['values'] = ['All'] + [str(number) for number in range(k)]
         self.cluster.set('All')
         self.refresh()
@@ -372,8 +428,9 @@ class App(tk.Tk):
         text = f'{len(self.filtered):,} of {len(self.units):,} units'
         if len(self.filtered) > MAX_ROWS:
             text += f'. The Properties tab shows the first {MAX_ROWS}'
-        if int(self.k.get()) != self.info['chosen_k']:
-            text += f". The chosen k is {self.info['chosen_k']}"
+        chosen_k = self.infos[self.model.get()]['chosen_k']
+        if int(self.k.get()) != chosen_k:
+            text += f'. The chosen k for {self.model.get()} is {chosen_k}'
         self.status.config(text=text)
 
     def update_totals(self):
@@ -475,28 +532,35 @@ class App(tk.Tk):
         ax.margins(y=0.35)
         ax.spines[['top', 'right']].set_visible(False)
 
-    def draw_scores(self):
-        self.fill_table(self.score_table, self.scores)
-        left, right = self.score_figure.subplots(1, 2)
-        kmeans = self.scores[self.scores['model'] == 'K-Means']
-        agglo = self.scores[self.scores['model'] == 'Agglomerative']
+    def draw_comparison(self):
+        table, better = compare_models(self.scores, self.infos)
+        self.fill_table(self.compare_table, table)
 
-        left.plot(kmeans['k'], kmeans['inertia'], color=BLUE, marker='o', lw=2, markersize=8)
-        right.plot(kmeans['k'], kmeans['silhouette'], color=BLUE, marker='o', lw=2,
-                   markersize=8, label='K-Means')
-        right.plot(agglo['k'], agglo['silhouette'], color=ORANGE, marker='s', lw=2,
-                   markersize=8, label='Agglomerative')
+        kmeans_labels = self.labels[f"kmeans_k{self.infos['K-Means']['chosen_k']}"]
+        agglo_labels = self.labels[f"agglomerative_k{self.infos['Agglomerative']['chosen_k']}"]
+        agreement = adjusted_rand_score(kmeans_labels, agglo_labels)
+        self.compare_text.config(text=(
+            "Better model on each score (using each model's chosen k): "
+            + ', '.join(f'{score}: {model}' for score, model in better.items())
+            + f'.\nAgreement between the two models (ARI): {agreement:.3f}. '
+            'Silhouette and Calinski-Harabasz: higher is better. Davies-Bouldin: lower is better.'))
+
+        left, right = self.compare_figure.subplots(1, 2)
+        for (model, data), color, marker in zip(self.scores.groupby('model', sort=False),
+                                                [BLUE, ORANGE], ['o', 's']):
+            right.plot(data['k'], data['silhouette'], color=color, marker=marker, lw=2,
+                       markersize=8, label=model)
+            if model == 'K-Means':
+                left.plot(data['k'], data['inertia'], color=color, marker=marker, lw=2, markersize=8)
         left.set(title='Elbow method (K-Means)', xlabel='k', ylabel='Inertia')
         right.set(title='Silhouette score', xlabel='k', ylabel='Silhouette')
 
-        chosen_k = self.info['chosen_k']
         for ax in (left, right):
-            ax.axvline(chosen_k, color='#666666', linestyle='--', lw=1, label=f'Chosen k = {chosen_k}')
-            ax.set_xticks(kmeans['k'])
+            ax.set_xticks(sorted(self.scores['k'].unique()))
             ax.grid(color='#eeeeee')
             ax.spines[['top', 'right']].set_visible(False)
-            ax.legend(frameon=False, loc='center left', bbox_to_anchor=(1, 0.5))
-        self.score_canvas.draw_idle()
+        right.legend(frameon=False, loc='center left', bbox_to_anchor=(1, 0.5))
+        self.compare_canvas.draw_idle()
 
 
 def sharpen_text():
@@ -509,14 +573,14 @@ def sharpen_text():
 def main():
     sharpen_text()
     try:
-        units, labels, scores, info = load_data()
+        data = load_data()
     except (OSError, ValueError, KeyError) as error:
         window = tk.Tk()
         window.withdraw()
         messagebox.showerror("Can't open the GUI", str(error))
         window.destroy()
         return
-    App(units, labels, scores, info).mainloop()
+    App(*data).mainloop()
 
 
 if __name__ == '__main__':

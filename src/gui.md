@@ -2,9 +2,9 @@
 
 File: `src/gui.py`
 
-This is a simple desktop app to explore and compare the clusters from K-Means and Agglomerative Clustering. It doesn't train the models. It only shows the results saved by `notebooks/kmeans.ipynb` and `notebooks/agglomerative.ipynb`.
+This is a simple desktop app to explore and compare the clusters from all four models: K-Means, Agglomerative, DBSCAN and GMM. It doesn't train the models. It only shows the results saved by `notebooks/kmeans.ipynb`, `notebooks/agglomerative.ipynb`, `notebooks/dbscan.ipynb` and `notebooks/gmm.ipynb`.
 
-**The results are preliminary.** The GUI shows a warning until the data is fixed and the team agrees on k.
+**The results are preliminary.** The GUI shows a warning until the data is fixed and the team agrees on the final results.
 
 ## How to run it
 
@@ -20,26 +20,38 @@ It needs pandas, matplotlib and scikit-learn. It also needs tkinter, which comes
 The GUI needs these files:
 
 - `data/clean/cleaned_data.csv`, `data/clean/prepared_features.csv` and `data/realestate dataset.csv`
-- `results/kmeans_labels.csv`, `results/kmeans_scores.csv` and `results/kmeans_info.json`
-- `results/agglomerative_labels.csv`, `results/agglomerative_scores.csv` and `results/agglomerative_info.json`
+- For each model (`kmeans`, `agglomerative`, `dbscan` and `gmm`): `results/<model>_labels.csv`, `results/<model>_scores.csv` and `results/<model>_info.json`
 
 If any of them are missing, it shows a message.
 
 ## What's in the GUI
 
-**Filters:** you can choose the model, k, cluster, project, unit type and price range (in million EGP). When you change the model, k goes to that model's chosen k. The totals at the top show the number of units, number of clusters, median price and price range for the units you selected.
+**Filters:** you can choose the model, its setting, the cluster, project, unit type and price range (in million EGP). The setting depends on the model: k for K-Means and Agglomerative, the number of components for GMM, and eps and min_samples for DBSCAN. When you change the model, the setting goes to that model's chosen result. The totals at the top show the number of units, number of clusters, median price and price range for the units you selected.
+
+**Noise:** DBSCAN puts some units in no cluster. These are shown as "Noise", not as a normal cluster, and you can pick Noise in the cluster filter.
 
 **Segments tab:** a table with one row for each cluster. It shows the number of units, median price, the percentage of units with a roof, garage or pergola (only counting units where it's recorded), and the most common project and unit type. There are also charts of the number of units and median price in each cluster.
 
+**Profiles tab:** shows what makes each cluster different. Each row is a cluster, and the last row is all units. The columns are the median price, the percentage of units with land, a roof, a garage or a pergola (only counting units where it's recorded), the median floor and the median delivery year. The numbers are real values, and the colors compare them with all units: red is higher, blue is lower and gray is about the same. BUA and garden are added when the size check passes.
+
 **Cluster map tab:** one small chart for each cluster. The units in that cluster are blue, and all the other units are gray. The map uses PCA to show the 145 features in 2D. It's only for the map, not for clustering, and it shows about a third of the variation (33.6%), so clusters can look closer than they really are.
 
-**Properties tab:** a table of the units that match the filters. Click a column name to sort it, and double-click a unit to see all its details. The table shows up to 500 units, but sorting uses all the units that match.
+**Properties tab:** a table of the units that match the filters. Click a column name to sort it, and double-click a unit to see all its details. The table shows up to 500 units, but sorting uses all the units that match. **Save table as CSV** saves all the units that match the filters, with their cluster. Hidden size columns aren't saved. The file has real unit data, so don't upload it to GitHub.
 
-**Compare models tab:** the scores of each model at its chosen k, which model is better on each score, and how similar their clusters are (ARI). There are also the elbow chart for K-Means and the silhouette scores of both models for every k.
+**How to read the scores:** the button at the top right explains silhouette, Davies-Bouldin, Calinski-Harabasz, ARI and noise.
+
+**Compare models tab:** the chosen result of each model with its scores, the noise percentage, which model is better on each score, and how similar the chosen results are (ARI). There's a chart of the silhouette by number of clusters for K-Means, Agglomerative and GMM, and a chart of all DBSCAN settings by noise percentage and silhouette.
+
+## How the models are compared
+
+- All scores use all 5,866 units, except DBSCAN, whose scores leave out its noise units.
+- Because of that, the "better on each score" line only compares the models with no noise. Check DBSCAN's Noise % before comparing it.
+- If a model has no result that passed its limits, the table says "None passed the limits", and that model starts on its first setting.
 
 ## Checks in the GUI
 
 - **Changed data:** when it opens, the GUI checks the data files against the hashes saved by each notebook. If the data has changed, it says which notebook to run again, so it doesn't show old clusters with new data.
+- **Matching files:** it checks that each model's scores and labels match, and that its chosen result is in its labels.
 - **Size data:** the GUI checks if BUA and Garden_Area may be swapped. Many model names end with the unit size, and if even one unit's size matches Garden_Area but not BUA, it hides these values. They're still part of the features used for clustering.
 - **Wrong prices:** if a price isn't a number, or the min price is higher than the max, it shows a message and goes back to the last prices that worked.
 - **Missing columns:** if a column the GUI needs isn't in `cleaned_data.csv`, it says which one.
@@ -47,5 +59,4 @@ If any of them are missing, it shows a message.
 ## Notes
 
 - Cluster numbers are just names, so cluster 1 isn't better than cluster 0.
-- The GUI only has K-Means and Agglomerative for now. DBSCAN and GMM can be added when their results are ready. Their scores need to be calculated the same way to be compared fairly.
 - It was tested on Windows with Python 3.12. It still needs to be tried on another computer.

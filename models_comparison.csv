@@ -1,5 +1,0 @@
-Model,Selected_Config,n_clusters,noise_ratio,smallest_cluster,silhouette,davies_bouldin,calinski_harabasz,evaluation_scope,source_file
-K-Means,k=2 (allowed=True),2,0.0,1001,0.3744336693604325,1.7611830092412648,1160.4284894341986,"All 5,866 units (0% noise)",kmeans_scores.csv
-Agglomerative,k=2 (allowed=True),2,0.0,838,0.3719595818359262,1.7346970858348094,1009.979563738666,"All 5,866 units (0% noise)",agglomerative_scores.csv
-DBSCAN,"dbscan_eps_2.049841_min_samples_60 (eps=2.049841, min_samples=60)",20,0.3912376406409819,60,0.6198076187853289,0.7923253128390053,1607.0742044006422,Non-noise units only (noise_ratio=39.1%),dbscan_scores.csv
-GMM,"n_components=7 (diag, allowed=True)",7,0.0,73,0.1819029060351339,1.8769894867698227,549.407804381235,"All 5,866 units (0% noise)",gmm_scores.csv

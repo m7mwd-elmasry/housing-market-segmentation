@@ -1,0 +1,6 @@
+Model,n_clusters,init,n_init,mean_silhouette,rank
+K-Means,2,k-means++,5,0.3744,1
+K-Means,6,k-means++,5,0.2426,2
+K-Means,3,k-means++,5,0.2415,3
+K-Means,5,k-means++,5,0.2172,4
+K-Means,4,k-means++,5,0.2057,5

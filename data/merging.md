@@ -2,7 +2,7 @@
 
 ## 1) Merge Overview & Scope
 - **Input scope:** Raw real estate unit inventory reports collected from partner developers (via Nawy Partner) across multiple files, sheets, and snapshots.
-- **Output artifact:** Unified merged dataset (`data/realestate dataset.csv`) prior to row-level deduplication and feature pipeline execution (`notebooks/data_preprocessing_sklearn.ipynb`).
+- **Output artifact:** Unified merged dataset (`data/realestate dataset.csv`) prior to row-level deduplication and feature pipeline execution (`notebooks/data_preprocessing.ipynb`).
 - **Merged volume:** **27,396 rows** and **46 columns** produced from the merge stage, subsequently reduced to **5,866 unique units** and **145 final features** after cleaning and transformation.
 - **Purpose of merging:** Consolidate heterogeneous developer sheets and snapshots into a single tabular schema so downstream cleaning, EDA, and clustering can operate consistently.
 
@@ -22,7 +22,7 @@ Different developer files and snapshots arrived with varying file layouts, heade
 3. **Handling non-inventory / template records:** Excluded non-inventory pricing templates from model training, and removed `Test Project` rows during cleaning.
 4. **Deduplication & unit identity:**
    - Out of **27,396** merged rows, **20,841** were exact/repeated duplicate rows (many files were identical copies or included repeatedly in the merge).
-   - After removing source columns, exact duplicates (`6,555` rows), and test rows (`6,553` rows), **687** units still appeared more than once across reports with differing values; deduplicating on `(Project, Unit_Code)` (keeping the last occurrence due to missing explicit snapshot dates) yielded **5,866** unique units.
+   - After removing source columns, exact duplicates (`6,555` rows), and test rows (`2` rows), **687** units still appeared more than once across reports with differing values; deduplicating on `(Project, Unit_Code)` (keeping the last occurrence due to missing explicit snapshot dates) yielded **5,866** unique units.
 5. **Redundant / near-duplicate column consolidation:** Handled overlapping price/area fields (such as `Total_Price_With_Finishing` vs. `Price`) and high-cardinality/sparse fields during pipeline processing (`30` columns after cleaning → `145` encoded/engineered features).
 
 ## 4) Data Quality & Merge Caveats

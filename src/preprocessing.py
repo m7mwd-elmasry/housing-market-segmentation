@@ -5,6 +5,10 @@ import pandas as pd
 from sklearn.base import BaseEstimator, OneToOneFeatureMixin, TransformerMixin
 
 
+# Fixed to the date used by the checked-in pipeline/results baseline.
+DATE_FEATURE_REFERENCE = pd.Timestamp('2026-12-04')
+
+
 def is_text(s):
     return not pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_datetime64_any_dtype(s)
 
@@ -104,7 +108,7 @@ class SplitTextNumber(BaseEstimator, TransformerMixin):
 class DateFeatures(BaseEstimator, TransformerMixin):
     def fit(self, X, y=None):
         self.cols_ = [c for c in X.columns if pd.api.types.is_datetime64_any_dtype(X[c])]
-        self.ref_ = pd.Timestamp.today().normalize()
+        self.ref_ = DATE_FEATURE_REFERENCE
         return self
 
     def transform(self, X):

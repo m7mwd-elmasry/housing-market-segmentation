@@ -80,10 +80,12 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing. New pull requests u
 
 ## Environment Setup
 
-Install the Python dependencies from the repository root:
+For the notebooks and GUI, install the dependencies from the repository root:
 
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install numpy pandas matplotlib scipy scikit-learn jupyter
 ```
+
+The GUI's minimal runtime dependencies are also documented in [`src/gui.md`](src/gui.md).
 
 Use the Python version agreed by the team. Do not commit virtual environments, local configuration files, or secrets.

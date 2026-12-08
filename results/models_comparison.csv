@@ -1,5 +1,5 @@
 model,chosen_setting,label_column,n_clusters,noise_ratio,smallest_cluster,silhouette,davies_bouldin,calinski_harabasz,scored_on,status
-K-Means,k = 2,kmeans_k2,2,0.0,1001,0.37443366936043254,1.7611830092412648,1160.4284894341986,all units,preliminary
-Agglomerative,k = 2,agglomerative_k2,2,0.0,838,0.3719595818359262,1.7346970858348094,1009.979563738666,all units,preliminary
-DBSCAN,"eps 2.05, min_samples 60",dbscan_eps_2.049841_min_samples_60,20,0.39123764064098193,60,0.6198076187853289,0.7923253128390053,1607.0742044006422,units that are not noise,preliminary
-GMM,7 components,gmm_components_7,7,0.0,73,0.18190290603513395,1.8769894867698227,549.407804381235,all units,preliminary
+K-Means,k = 2,kmeans_k2,2.0,0.0,1357.0,0.2825419705110766,1.5419804062319686,1682.142703525197,all units,final
+Agglomerative,k = 3,agglomerative_k3,3.0,0.0,201.0,0.2885525968569836,1.3788122999575885,1059.107556762945,all units,final
+DBSCAN,"eps 2.65, min_samples 100",dbscan_eps_2.652923_min_samples_100,12.0,0.2931446111869031,106.0,0.3609423991825819,1.0529506994353746,957.2865099460583,units that are not noise,final
+GMM,None passed the limits,,,,,,,,,final

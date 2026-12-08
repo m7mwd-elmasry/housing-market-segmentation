@@ -1,0 +1,5 @@
+model,every unit in a segment,seed stability,stability on parts of the data,silhouette,davies_bouldin,calinski_harabasz,a cluster from one report type,places new units
+K-Means,True,1.0,1.0,0.283,1.542,1682.1,False,yes (closest center)
+Agglomerative,True,,0.834,0.289,1.379,1059.1,True,"no, needs the nearest units"
+DBSCAN,False,,,0.361,1.053,957.3,True,"only near core units, the rest is noise"
+GMM,True,0.518,,0.196,2.022,806.5,True,yes (most likely cluster)

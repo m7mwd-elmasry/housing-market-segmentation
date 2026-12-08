@@ -1,0 +1,15 @@
+{
+  "model": "K-Means",
+  "setting": "k = 2",
+  "column": "kmeans_k2",
+  "status": "preliminary",
+  "reasons": [
+    "Every unit is in a segment (no noise).",
+    "Stable: ARI 1.00 with other seeds and at least 1.00 on parts of the data.",
+    "Silhouette 0.283 and the highest Calinski-Harabasz (1682).",
+    "The segments differ in price, size and land, and none of them is one report type.",
+    "It can place new units with its own rule (closest center)."
+  ],
+  "features_hash": "fe3c4d4d88bd6afd1c332cb61dbbc2880f12082e4eef55708e7f3fc93cfeb5f3",
+  "cleaned_hash": "80b14b8208869fd4a001fe773c5dacddadc85af53a7088fac642fe363eb5d993"
+}

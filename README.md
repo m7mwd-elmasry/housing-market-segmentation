@@ -80,10 +80,11 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing. New pull requests u
 
 ## Environment Setup
 
-Install the Python dependencies from the repository root:
+Create a local virtual environment, then install the packages used by the notebooks:
 
 ```bash
-python -m pip install -r requirements.txt
+python -m venv .venv
+.venv\\Scripts\\python -m pip install pandas matplotlib scikit-learn jupyter
 ```
 
-Use the Python version agreed by the team. Do not commit virtual environments, local configuration files, or secrets.
+The repository no longer contains a `requirements.txt`. Use the Python version agreed by the team. Do not commit virtual environments, local configuration files, or secrets.

@@ -6,6 +6,7 @@ from itertools import combinations
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+import joblib
 import numpy as np
 import pandas as pd
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -13,10 +14,12 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
 from sklearn.decomposition import PCA
 from sklearn.metrics import adjusted_rand_score
+from sklearn.neighbors import NearestNeighbors
 
 ROOT = Path(__file__).resolve().parents[1]
 CLEANED_FILE = ROOT / 'data' / 'clean' / 'cleaned_data.csv'
 FEATURES_FILE = ROOT / 'data' / 'clean' / 'prepared_features.csv'
+PIPELINE_FILE = ROOT / 'data' / 'clean' / 'preprocessing_pipeline.joblib'
 RAW_FILE = ROOT / 'data' / 'realestate dataset.csv'
 RESULTS_DIR = ROOT / 'results'
 
@@ -69,6 +72,53 @@ AMENITIES = {
     'Roof_Area': 'Roof %',
     'Garage Area  (Pricing Structure)': 'Garage %',
     'Pergola Area  (Pricing Structure)': 'Pergola %',
+}
+
+NEIGHBORS = 5
+SIMILAR_UNITS = 3
+CHECK_UNITS = 200
+FORM_CHOICES = [
+    ('Unit_Type', 'Unit type'),
+    ('Park_or_Cluster', 'Park / area'),
+    ('Phase_or_Stage', 'Phase'),
+    ('Finishing_Specs', 'Finishing'),
+]
+FORM_FIELDS = [
+    ('Price', 'Price (M EGP)', True),
+    ('BUA', 'BUA (sqm)', True),
+    ('Garden_Area', 'Garden (sqm)', False),
+    ('Roof_Area', 'Roof (sqm)', False),
+    ('Land_Area', 'Land (sqm)', False),
+    ('Penthouse_Area', 'Penthouse (sqm)', False),
+    ('Finishing_Price', 'Finishing price (M EGP)', False),
+    ('Floor_No', 'Floor', False),
+    ('Planned_Delivery_Date', 'Delivery year', False),
+]
+FORM_LIMITS = {
+    'Price': (0, 10_000),
+    'BUA': (0, 10_000),
+    'Garden_Area': (0, 100_000),
+    'Roof_Area': (0, 100_000),
+    'Land_Area': (0, 100_000),
+    'Penthouse_Area': (0, 100_000),
+    'Finishing_Price': (0, 10_000),
+    'Floor_No': (-2, 100),
+    'Planned_Delivery_Date': (1990, 2100),
+}
+IN_MILLIONS = ['Price', 'Finishing_Price']
+EMPTY_MEANS_NONE = ['Garden_Area', 'Roof_Area', 'Land_Area']
+WHOLE_NUMBERS = ['Floor_No', 'Planned_Delivery_Date']
+NOT_RECORDED = 'Not recorded'
+PREDICT_HELP = ('* required. An empty garden, roof or land means none. Other empty numbers get the median, '
+                'like missing values in the data. Details not in the form take the most common value in the project. '
+                'The unit goes through the same cleaning pipeline as the data, and the model and setting at the top '
+                'decide its cluster.')
+HOW_PREDICTED = {
+    'K-Means': 'K-Means puts a unit in the cluster with the closest center.',
+    'Agglomerative': ("Agglomerative can't place new units by itself, so the unit goes to the cluster of most "
+                      f'of its {NEIGHBORS} most similar units.'),
+    'DBSCAN': 'DBSCAN puts a unit in a cluster if it is within eps of a core unit of that cluster. If not, it is noise.',
+    'GMM': 'GMM puts a unit in the cluster where it is most likely, using the mean and spread of each cluster.',
 }
 
 
@@ -166,6 +216,19 @@ def load_data():
         units[col] = units[col].fillna('Not recorded').astype(str)
     size_check = check_sizes(units)
     return units, pd.concat(labels, axis=1), settings, infos, size_check
+
+
+def load_final(infos, labels):
+    path = RESULTS_DIR / 'final_model.json'
+    if not path.exists():
+        return None
+    try:
+        final = json.loads(path.read_text(encoding='utf-8'))
+        model = final['model']
+        same_data = all(final[key] == infos[model][key] for key in ('features_hash', 'cleaned_hash'))
+    except (ValueError, KeyError, TypeError):
+        return None
+    return final if same_data and final.get('column') in labels else None
 
 
 def make_map():
@@ -288,6 +351,130 @@ def model_agreement(labels, infos):
     return agreement
 
 
+def load_predictor(units, features):
+    if not PIPELINE_FILE.exists():
+        raise ValueError(f'{PIPELINE_FILE.name} is missing. Run data_preprocessing.ipynb again.')
+    pipeline = joblib.load(PIPELINE_FILE)
+    if list(pipeline.named_steps['preprocess'].get_feature_names_out()) != list(features.columns):
+        raise ValueError("The saved pipeline doesn't match prepared_features.csv. Run data_preprocessing.ipynb again.")
+
+    raw = pd.read_csv(RAW_FILE, low_memory=False)
+    raw = raw.loc[units.index, [col for col in raw.columns if 'source' not in col.lower()]]
+    same = (raw['BUA'] == units['BUA']) & (raw['Garden_Area'].fillna(-1) == units['Garden_Area'].fillna(-1))
+    check = raw.index[same][:CHECK_UNITS]
+    if len(check) == 0 or not np.allclose(pipeline.transform(raw.loc[check]), features.loc[check]):
+        raise ValueError("The saved pipeline doesn't give the same features as prepared_features.csv. "
+                         'Run data_preprocessing.ipynb again.')
+    return pipeline, raw.assign(Project=units['Project'])
+
+
+def read_unit(texts):
+    values = {}
+    for col, name, required in FORM_FIELDS:
+        text = texts.get(col, '').strip().replace(',', '')
+        if not text:
+            if required:
+                raise ValueError(f'Enter the {name}.')
+            values[col] = 0.0 if col in EMPTY_MEANS_NONE else np.nan
+            continue
+        try:
+            value = float(text)
+        except ValueError:
+            raise ValueError(f'{name} must be a number.') from None
+        low, high = FORM_LIMITS[col]
+        if not np.isfinite(value) or not low <= value <= high or (required and value == 0):
+            sign = 'more than' if required else 'at least'
+            low, high = (low, high) if col in WHOLE_NUMBERS else (f'{low:,}', f'{high:,}')
+            raise ValueError(f'{name} must be {sign} {low} and at most {high}.')
+        if col in WHOLE_NUMBERS and value != int(value):
+            raise ValueError(f'{name} must be a whole number.')
+        values[col] = value * 1_000_000 if col in IN_MILLIONS else value
+    year = values['Planned_Delivery_Date']
+    values['Planned_Delivery_Date'] = np.nan if pd.isna(year) else f'{int(year)}-01-01'
+    return values
+
+
+def project_choices(units, project):
+    rows = units[units['Project'] == project]
+    choices = {}
+    for col, _ in FORM_CHOICES:
+        values = rows[col].fillna(NOT_RECORDED).astype(str)
+        options = sorted(set(values) - {NOT_RECORDED}) + ([NOT_RECORDED] if (values == NOT_RECORDED).any() else [])
+        choices[col] = (options, values.mode()[0])
+    return choices
+
+
+def make_unit(examples, project, choices, values):
+    rows = examples[examples['Project'] == project]
+    if rows.empty:
+        raise ValueError(f'There are no units in {project}.')
+    unit = rows.mode().iloc[[0]].reset_index(drop=True)
+    unit['Project'] = project
+    for col, value in {**choices, **values}.items():
+        unit[col] = np.nan if value == NOT_RECORDED else value
+    return unit
+
+
+def cluster_rule(model, setting, X, clusters, reg_covar=1e-6):
+    ids = np.unique(clusters[clusters != -1])
+    if model == 'K-Means':
+        centers = np.array([X[clusters == c].mean(axis=0) for c in ids])
+        return lambda point: int(ids[((centers - point) ** 2).sum(axis=1).argmin()])
+
+    if model == 'GMM':
+        means = np.array([X[clusters == c].mean(axis=0) for c in ids])
+        spread = np.array([X[clusters == c].var(axis=0) for c in ids]) + reg_covar
+        weights = np.array([(clusters == c).mean() for c in ids])
+
+        def most_likely(point):
+            scores = np.log(weights) - 0.5 * (np.log(2 * np.pi * spread) + (point - means) ** 2 / spread).sum(axis=1)
+            return int(ids[scores.argmax()])
+        return most_likely
+
+    if model == 'DBSCAN':
+        eps, min_samples = float(setting['eps']), int(setting['min_samples'])
+        nearby = NearestNeighbors(radius=eps).fit(X).radius_neighbors(X, return_distance=False)
+        core = np.array([len(units) for units in nearby]) >= min_samples
+        if not core.any():
+            return lambda point: -1
+        nearest_core = NearestNeighbors(n_neighbors=1).fit(X[core])
+        core_clusters = clusters[core]
+
+        def within_eps(point):
+            distance, position = nearest_core.kneighbors(point[None])
+            return int(core_clusters[position[0, 0]]) if distance[0, 0] <= eps else -1
+        return within_eps
+
+    nearest = NearestNeighbors(n_neighbors=min(NEIGHBORS, len(X))).fit(X)
+
+    def most_neighbors(point):
+        votes = clusters[nearest.kneighbors(point[None], return_distance=False)[0]]
+        values, counts = np.unique(votes, return_counts=True)
+        top = set(values[counts == counts.max()])
+        return int(next(vote for vote in votes if vote in top))
+    return most_neighbors
+
+
+def describe_unit(unit, members, units, show_size):
+    rows = [('Price (M EGP)', 'Price', 1_000_000)]
+    if show_size:
+        rows += [('BUA (sqm)', 'BUA', 1), ('Garden (sqm)', 'Garden_Area', 1)]
+    rows += [('Roof (sqm)', 'Roof_Area', 1), ('Land (sqm)', 'Land_Area', 1), ('Penthouse (sqm)', 'Penthouse_Area', 1),
+             ('Finishing price (M EGP)', 'Finishing_Price', 1_000_000), ('Floor', 'Floor_No', 1)]
+    year = pd.to_datetime(unit['Planned_Delivery_Date'], errors='coerce').dt.year.iloc[0]
+    table = []
+    for name, col, scale in rows:
+        if col not in units:
+            continue
+        value = pd.to_numeric(unit[col], errors='coerce').iloc[0]
+        table.append([name, value / scale, members[col].median() / scale, units[col].median() / scale])
+    if 'Planned_Delivery_Date_year' in units:
+        col = 'Planned_Delivery_Date_year'
+        table.append(['Delivery year'] + ['-' if pd.isna(value) else f'{value:.0f}'
+                                          for value in (year, members[col].median(), units[col].median())])
+    return pd.DataFrame(table, columns=['Detail', 'This unit', 'Same cluster (median)', 'All units (median)'])
+
+
 def read_price(text):
     if not text.strip():
         return None
@@ -312,6 +499,7 @@ class App(tk.Tk):
         self.labels = labels
         self.settings = settings
         self.infos = infos
+        self.final = load_final(infos, labels)
         self.size_check = size_check
         self.show_size = size_check == 'no swap found'
         self.sort_column = None
@@ -319,6 +507,15 @@ class App(tk.Tk):
         self.last_prices = ('', '')
         self.points, self.variance = make_map()
         self.zoom = max(1, self.winfo_fpixels('1i') / 96)
+        self.features = pd.read_csv(FEATURES_FILE, index_col='row_id')
+        self.rules = {}
+        self.new_unit = None
+        try:
+            self.pipeline, self.examples = load_predictor(units, self.features)
+            self.predict_error = None
+        except Exception as error:
+            self.pipeline, self.examples = None, None
+            self.predict_error = str(error)
 
         self.title('Housing Market Segmentation')
         width = min(self.resize(1200), self.winfo_screenwidth() - self.resize(40))
@@ -393,7 +590,7 @@ class App(tk.Tk):
         frame = ttk.Frame(self, padding=(10, 8))
         frame.pack(fill='x')
 
-        self.model = tk.StringVar(value='K-Means')
+        self.model = tk.StringVar(value=self.final['model'] if self.final else 'K-Means')
         self.setting = tk.StringVar()
         self.cluster = tk.StringVar(value='All')
         self.project = tk.StringVar(value='All')
@@ -435,11 +632,14 @@ class App(tk.Tk):
         self.map_tab = ttk.Frame(self.tabs, padding=8)
         properties = ttk.Frame(self.tabs, padding=8)
         compare = ttk.Frame(self.tabs, padding=8)
+        predict = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(segments, text='Segments')
         self.tabs.add(self.profile_tab, text='Profiles')
         self.tabs.add(self.map_tab, text='Cluster map')
         self.tabs.add(properties, text='Properties')
         self.tabs.add(compare, text='Compare models')
+        self.tabs.add(predict, text='Predict a new unit')
+        self.create_predict_tab(predict)
 
         self.summary_table = self.create_table(segments, 5)
         ttk.Label(segments, text='Amenity %: units with an area above 0, out of units where it is recorded. '
@@ -466,6 +666,127 @@ class App(tk.Tk):
         self.compare_text = ttk.Label(compare, justify='left')
         self.compare_text.pack(anchor='w', pady=(4, 0))
         self.compare_figure, self.compare_canvas = self.create_chart(compare)
+
+    def create_predict_tab(self, tab):
+        if self.predict_error:
+            ttk.Label(tab, text="Can't predict new units: " + self.predict_error,
+                      wraplength=self.resize(1000), justify='left').pack(anchor='w')
+            return
+
+        form = ttk.Frame(tab, padding=(0, 0, 18, 0))
+        form.pack(side='left', fill='y')
+        result = ttk.Frame(tab)
+        result.pack(side='left', fill='both', expand=True)
+
+        self.new_project = tk.StringVar()
+        ttk.Label(form, text='Project *').grid(row=0, column=0, sticky='w', pady=2)
+        project_box = ttk.Combobox(form, textvariable=self.new_project, values=sorted(self.units['Project'].unique()),
+                                   state='readonly', width=24)
+        project_box.grid(row=0, column=1, sticky='w', pady=2)
+        project_box.bind('<<ComboboxSelected>>', lambda event: self.pick_project())
+
+        self.choices, self.choice_boxes = {}, {}
+        for row, (col, name) in enumerate(FORM_CHOICES, start=1):
+            ttk.Label(form, text=name).grid(row=row, column=0, sticky='w', pady=2)
+            self.choices[col] = tk.StringVar()
+            self.choice_boxes[col] = ttk.Combobox(form, textvariable=self.choices[col], state='readonly', width=24)
+            self.choice_boxes[col].grid(row=row, column=1, sticky='w', pady=2)
+
+        self.form = {}
+        for row, (col, name, required) in enumerate(FORM_FIELDS, start=len(FORM_CHOICES) + 1):
+            ttk.Label(form, text=name + (' *' if required else '')).grid(row=row, column=0, sticky='w', pady=2)
+            self.form[col] = tk.StringVar()
+            entry = ttk.Entry(form, textvariable=self.form[col], width=27)
+            entry.grid(row=row, column=1, sticky='w', pady=2)
+            entry.bind('<Return>', lambda event: self.predict())
+        last = len(FORM_CHOICES) + len(FORM_FIELDS) + 1
+        buttons = ttk.Frame(form)
+        buttons.grid(row=last, column=0, columnspan=2, sticky='w', pady=(8, 6))
+        ttk.Button(buttons, text='Predict cluster', command=self.predict).pack(side='left')
+        ttk.Button(buttons, text='Clear', command=self.clear_prediction).pack(side='left', padx=6)
+        ttk.Label(form, text=PREDICT_HELP, wraplength=self.resize(330), justify='left',
+                  foreground='#555555').grid(row=last + 1, column=0, columnspan=2, sticky='w')
+
+        self.predict_title = tk.Label(result, bg=LIGHT, fg=DARK, font=(FONT, 15, 'bold'), anchor='w')
+        self.predict_title.pack(fill='x')
+        self.predict_text = ttk.Label(result, wraplength=self.resize(720), justify='left')
+        self.predict_text.pack(anchor='w', pady=(2, 8))
+        self.predict_table = self.create_table(result, 9)
+        ttk.Label(result, text='Most similar units in the same cluster').pack(anchor='w', pady=(8, 2))
+        self.similar_table = self.create_table(result, SIMILAR_UNITS)
+
+        self.new_project.set(self.units['Project'].mode()[0])
+        self.pick_project()
+        self.clear_prediction()
+
+    def pick_project(self):
+        for col, (options, common) in project_choices(self.units, self.new_project.get()).items():
+            self.choice_boxes[col]['values'] = options
+            self.choices[col].set(common)
+
+    def clear_prediction(self):
+        for variable in self.form.values():
+            variable.set('')
+        self.new_unit = None
+        self.predict_title.config(text='Enter a new unit and press Predict cluster')
+        self.predict_text.config(text='')
+        for table in (self.predict_table, self.similar_table):
+            table.delete(*table.get_children())
+            table['columns'] = []
+
+    def predict(self):
+        try:
+            values = read_unit({col: variable.get() for col, variable in self.form.items()})
+            choices = {col: variable.get() for col, variable in self.choices.items()}
+            unit = make_unit(self.examples, self.new_project.get(), choices, values)
+        except ValueError as error:
+            messagebox.showerror('Check the unit', str(error))
+            return
+        notes = []
+        for col, name in [('Price', 'Price'), ('BUA', 'BUA')]:
+            low, high = self.units[col].min(), self.units[col].max()
+            if not low <= values[col] <= high:
+                scale, unit_name = (1_000_000, 'M EGP') if col == 'Price' else (1, 'sqm')
+                notes.append(f'{name} is outside the data ({low / scale:,.1f} - {high / scale:,.1f} {unit_name}), '
+                             'so this result may not mean much.')
+        self.new_unit = unit
+        self.new_point = self.pipeline.transform(unit)[0]
+        self.new_notes = notes
+        self.show_prediction()
+
+    def show_prediction(self):
+        model = self.model.get()
+        setting = self.current_setting()
+        column = setting['column']
+        if (model, column) not in self.rules:
+            self.rules[(model, column)] = cluster_rule(model, setting, self.features.to_numpy(),
+                                                       self.labels[column].to_numpy(),
+                                                       self.infos['GMM'].get('reg_covar', 1e-6))
+        cluster = self.rules[(model, column)](self.new_point)
+        clusters = self.labels[column]
+        members = self.units[clusters == cluster]
+
+        self.predict_title.config(text='Noise: not close to any cluster' if cluster == -1 else f'Cluster {cluster}')
+        first = f"{model}, {setting['setting']}. {HOW_PREDICTED[model]}"
+        if self.infos[model]['status'] != 'final':
+            first += ' The results are preliminary.'
+        lines = [first]
+        chosen = self.infos[model]['chosen_column']
+        if self.final and self.final['model'] == model and self.final['column'] == column:
+            lines.append('This is the final model.')
+        elif chosen is None:
+            lines.append(f'No {model} setting passed its limits, so use this only to compare.')
+        elif column != chosen:
+            lines.append(f"This isn't the chosen {model} setting.")
+        lines += self.new_notes
+        self.predict_text.config(text='\n'.join(lines))
+        self.fill_table(self.predict_table, describe_unit(self.new_unit, members, self.units, self.show_size))
+
+        distance = ((self.features.loc[members.index].to_numpy() - self.new_point) ** 2).sum(axis=1)
+        similar = self.units.loc[members.index[np.argsort(distance, kind='stable')[:SIMILAR_UNITS]]].reset_index()
+        columns = [col for col in ['row_id', 'Project', 'Unit_Type', 'Price', 'BUA', 'Garden_Area', 'Land_Area']
+                   if col in similar and (self.show_size or col not in SIZE_COLUMNS)]
+        self.fill_table(self.similar_table, similar[columns].rename(columns=COLUMNS))
 
     def create_table(self, parent, height, expand=False):
         frame = ttk.Frame(parent)
@@ -507,7 +828,11 @@ class App(tk.Tk):
         table = self.settings[model]
         self.setting_box['values'] = list(table['setting'])
         chosen = self.infos[model]['chosen_column']
+        if self.final and self.final['model'] == model:
+            chosen = self.final['column']
         row = table[table['column'] == chosen] if chosen else table.iloc[0:1]
+        if row.empty:
+            row = table.iloc[0:1]
         self.setting.set(row['setting'].iloc[0])
         self.change_clusters()
 
@@ -518,6 +843,8 @@ class App(tk.Tk):
         self.cluster_box['values'] = ['All'] + [str(c) for c in values] + ([NOISE] if (clusters == -1).any() else [])
         self.cluster.set('All')
         self.refresh()
+        if self.new_unit is not None:
+            self.show_prediction()
 
     def reset(self):
         self.cluster.set('All')
@@ -759,6 +1086,9 @@ class App(tk.Tk):
                                      for (first, second), value in agreement.items()))
         else:
             lines.append('Agreement between chosen results (ARI): needs at least 2 models with a chosen result.')
+        if self.final:
+            lines.append(f"Final model: {self.final['model']}, {self.final['setting']} ({self.final['status']}). "
+                         'The reasons are in notebooks/model_selection.ipynb.')
         self.compare_text.config(text='\n'.join(lines))
 
         left, right = self.compare_figure.subplots(1, 2)

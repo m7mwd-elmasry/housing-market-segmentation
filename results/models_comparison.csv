@@ -1,5 +1,7 @@
 model,chosen_setting,label_column,n_clusters,noise_ratio,smallest_cluster,silhouette,davies_bouldin,calinski_harabasz,scored_on,status
-K-Means,k = 2,kmeans_k2,2,0.0,1001,0.37443366936043254,1.7611830092412648,1160.4284894341986,all units,preliminary
+K-Means,k = 2,kmeans_k2,2,0.0,1001,0.3744336693604325,1.7611830092412648,1160.4284894341986,all units,preliminary
 Agglomerative,k = 2,agglomerative_k2,2,0.0,838,0.3719595818359262,1.7346970858348094,1009.979563738666,all units,preliminary
-DBSCAN,"eps 2.05, min_samples 60",dbscan_eps_2.049841_min_samples_60,20,0.39123764064098193,60,0.6198076187853289,0.7923253128390053,1607.0742044006422,units that are not noise,preliminary
-GMM,7 components,gmm_components_7,7,0.0,73,0.18190290603513395,1.8769894867698227,549.407804381235,all units,preliminary
+DBSCAN,"eps 2.05, min_samples 60",dbscan_eps_2.049841_min_samples_60,20,0.3912376406409819,60,0.6198076187853289,0.7923253128390053,1607.0742044006422,units that are not noise,preliminary
+GMM,7 components,gmm_components_7,7,0.0,73,0.1819029060351339,1.8769894867698227,549.407804381235,all units,preliminary
+Bayesian GMM,components = 10 (dirichlet process),bgmm_components_10,10,0.0,171,0.21090371449297282,1.8591519425417187,841.9426944661683,all units,preliminary
+HDBSCAN,"min_cluster_size=60, min_samples=None",hdbscan_mcs_60_ms_auto,29,0.2895634379263301,67,0.5643606493804048,0.8019810101145142,1061.9553569333357,units that are not noise,preliminary

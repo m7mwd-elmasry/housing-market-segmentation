@@ -2,7 +2,7 @@
   "model": "K-Means",
   "setting": "k = 2",
   "column": "kmeans_k2",
-  "status": "preliminary",
+  "status": "final",
   "reasons": [
     "Every unit is in a segment (no noise).",
     "Stable: ARI 1.00 with other seeds and at least 1.00 on parts of the data.",

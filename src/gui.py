@@ -384,7 +384,8 @@ def read_unit(texts):
         low, high = FORM_LIMITS[col]
         if not np.isfinite(value) or not low <= value <= high or (required and value == 0):
             sign = 'more than' if required else 'at least'
-            raise ValueError(f'{name} must be {sign} {low:,} and at most {high:,}.')
+            low, high = (low, high) if col in WHOLE_NUMBERS else (f'{low:,}', f'{high:,}')
+            raise ValueError(f'{name} must be {sign} {low} and at most {high}.')
         if col in WHOLE_NUMBERS and value != int(value):
             raise ValueError(f'{name} must be a whole number.')
         values[col] = value * 1_000_000 if col in IN_MILLIONS else value

@@ -13,6 +13,32 @@ An unsupervised machine-learning project that applies clustering techniques to h
 - Interpret the resulting clusters and communicate the findings.
 - Provide a GUI for exploring the identified segments.
 
+## Final Results
+
+All numbers below come from the saved results in `results/`, produced by the notebooks in `notebooks/` on the prepared data (`data/clean/prepared_features.csv`: 5,864 units and 137 features, built from the 27,396 raw listings).
+
+| Model | Chosen setting | Clusters | Noise | Silhouette | Davies-Bouldin | Calinski-Harabasz |
+|---|---|---|---|---|---|---|
+| K-Means (final model) | k = 2 | 2 | 0% | 0.283 | 1.542 | 1682.1 |
+| Agglomerative | k = 3 | 3 | 0% | 0.289 | 1.379 | 1059.1 |
+| DBSCAN | eps 2.65, min_samples 100 | 12 | 29.3% | 0.361 | 1.053 | 957.3 |
+| GMM | none passed the limits | - | - | - | - | - |
+
+DBSCAN's scores leave out its noise units, so they are not directly comparable with the scores of the other three models.
+
+**Final model: K-Means with k = 2.** Every unit is in a segment, the clusters stay the same with other random seeds (ARI 1.00), it has the highest Calinski-Harabasz score (1682.1), the two segments differ in price, size and land, neither of them is a single report type, and the model can place a new listing with its own rule. The full reasoning is in `results/final_model.json`.
+
+The tuning table in `results/hyperparameter_tuning_results.csv` ranks k = 9 highest on silhouette (0.2849 against 0.2825 for k = 2), but k = 9 is not stable across seeds (stability 0.77), so `kmeans.ipynb` does not allow it.
+
+**Two newer variants** were also tried with the same data, seeds and rules (`newer_models.py`, `notebooks/newer_models.ipynb`, `results/newer_models_results.csv`):
+
+- **Bayesian GMM (Dirichlet process), 10 components:** silhouette 0.211, Davies-Bouldin 1.859, Calinski-Harabasz 841.9, stability 0.518. Lower scores than K-Means, and the components change with other seeds.
+- **HDBSCAN, min_cluster_size 60:** 29 clusters, 29.0% of the units left as noise, silhouette 0.564, Davies-Bouldin 0.802, Calinski-Harabasz 1062.0 (scored without the noise units). It leaves about 29% of the units unassigned, so it does not segment the whole market.
+
+Neither variant replaced K-Means k = 2 as the final model.
+
+The saved results are marked `final` in `results/*_info.json` and `results/final_model.json`.
+
 ## Repository Structure
 
 ```text

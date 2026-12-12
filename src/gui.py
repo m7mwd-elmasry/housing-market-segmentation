@@ -23,13 +23,20 @@ PIPELINE_FILE = ROOT / 'data' / 'clean' / 'preprocessing_pipeline.joblib'
 RAW_FILE = ROOT / 'data' / 'realestate dataset.csv'
 RESULTS_DIR = ROOT / 'results'
 
-MODELS = {'K-Means': 'kmeans', 'Agglomerative': 'agglomerative', 'DBSCAN': 'dbscan', 'GMM': 'gmm'}
+MODELS = {'K-Means': 'kmeans', 'Agglomerative': 'agglomerative', 'DBSCAN': 'dbscan', 'GMM': 'gmm',
+          'Bayesian GMM': 'bayesian_gmm', 'HDBSCAN': 'hdbscan'}
+NEWER_MODELS = ['Bayesian GMM', 'HDBSCAN']
+NEWER_SCORES = 'newer_models_results.csv'
+MIN_STABILITY = 0.8
 NOISE = 'Noise'
 MAX_ROWS = 500
+MAX_MAPS = 15
+MAX_PROFILES = 30
 MIN_BUA_MATCH = 0.95
 BLUE = '#2a78d6'
 ORANGE = '#eb6834'
 AQUA = '#00b894'
+PURPLE = '#8e5bd0'
 DARK = '#1f3a5f'
 LIGHT = '#f4f6f9'
 GRAY = '#d5d9df'
@@ -44,7 +51,7 @@ Calinski-Harabasz: how far apart the clusters are compared with how spread out t
 
 ARI (around 0 to 1): how similar two sets of clusters are. 1 means they're the same, and around 0 means they match no more than by chance.
 
-Noise (DBSCAN only): units that don't belong to any cluster. DBSCAN's scores leave them out, so check the noise % too.
+Noise (DBSCAN and HDBSCAN only): units that don't belong to any cluster. Their scores leave them out, so check the noise % too.
 
 There are no correct labels in clustering, so there's no accuracy. No single score decides the best model. The groups also need to make sense."""
 
@@ -119,6 +126,10 @@ HOW_PREDICTED = {
                       f'of its {NEIGHBORS} most similar units.'),
     'DBSCAN': 'DBSCAN puts a unit in a cluster if it is within eps of a core unit of that cluster. If not, it is noise.',
     'GMM': 'GMM puts a unit in the cluster where it is most likely, using the mean and spread of each cluster.',
+    'Bayesian GMM': ('Bayesian GMM puts a unit in the cluster where it is most likely, using the mean and spread of '
+                     'each cluster.'),
+    'HDBSCAN': ("HDBSCAN can't place new units by itself here, so the unit goes to the cluster of most of its "
+                f'{NEIGHBORS} most similar units. If most of them are noise, it is noise.'),
 }
 
 
@@ -127,7 +138,8 @@ def file_hash(path):
 
 
 def result_files(name):
-    return [RESULTS_DIR / f'{name}_{part}' for part in ['labels.csv', 'scores.csv', 'info.json']]
+    scores = NEWER_SCORES if name in [MODELS[model] for model in NEWER_MODELS] else f'{name}_scores.csv'
+    return [RESULTS_DIR / f'{name}_labels.csv', RESULTS_DIR / scores, RESULTS_DIR / f'{name}_info.json']
 
 
 def check_sizes(units):
@@ -148,7 +160,19 @@ def check_sizes(units):
 
 def make_settings(model, scores, info):
     data = scores.copy()
-    if model in ('K-Means', 'Agglomerative'):
+    if model in NEWER_MODELS:
+        data = data[data['model'] == model].copy()
+        data['column'] = data['label_column']
+        numbers = data['params'].str.findall(r'=(\w+)')
+        data['order'] = [int(values[0]) for values in numbers]
+        data = data.sort_values(['order', 'column'])
+        numbers = numbers.loc[data.index]
+        if model == 'HDBSCAN':
+            data['setting'] = [f"size {size}, min_samples {samples.replace('None', 'auto')}" for size, samples in numbers]
+        else:
+            data['setting'] = [f'{values[0]} components' for values in numbers]
+        chosen = info.get('chosen')
+    elif model in ('K-Means', 'Agglomerative'):
         data['column'] = [f'{MODELS[model]}_k{k}' for k in data['k']]
         data['setting'] = [f'k = {k}' for k in data['k']]
         data['n_clusters'] = data['k']
@@ -194,19 +218,20 @@ def load_data():
 
     labels, settings, infos = [], {}, {}
     for model, name in MODELS.items():
+        notebook = 'newer_models' if model in NEWER_MODELS else name
         labels_file, scores_file, info_file = result_files(name)
         info = json.loads(info_file.read_text(encoding='utf-8'))
         if info['features_hash'] != features_hash or info['cleaned_hash'] != cleaned_hash:
             raise ValueError(f'The data has changed since the {model} results were saved.'
-                             f'\n\nRun {name}.ipynb again.')
+                             f'\n\nRun {notebook}.ipynb again.')
         model_labels = pd.read_csv(labels_file, index_col='row_id')
         if not units.index.is_unique or not units.index.equals(model_labels.index):
-            raise ValueError(f"The {model} labels don't match the units.\n\nRun {name}.ipynb again.")
+            raise ValueError(f"The {model} labels don't match the units.\n\nRun {notebook}.ipynb again.")
         table, chosen = make_settings(model, pd.read_csv(scores_file), info)
         if not set(table['column']) <= set(model_labels.columns):
-            raise ValueError(f"The {model} scores and labels don't match.\n\nRun {name}.ipynb again.")
+            raise ValueError(f"The {model} scores and labels don't match.\n\nRun {notebook}.ipynb again.")
         if chosen is not None and chosen not in set(table['column']):
-            raise ValueError(f"The chosen {model} result isn't in its labels.\n\nRun {name}.ipynb again.")
+            raise ValueError(f"The chosen {model} result isn't in its labels.\n\nRun {notebook}.ipynb again.")
         info['chosen_column'] = chosen
         labels.append(model_labels)
         settings[model] = table
@@ -303,6 +328,17 @@ def profile(data, all_units, show_size):
     return pd.DataFrame(rows).T
 
 
+def largest_clusters(clusters, limit):
+    sizes = clusters[clusters != -1].value_counts()
+    room = limit - int((clusters == -1).any())
+    shown = sorted(sizes.index[:room]) + ([-1] if (clusters == -1).any() else [])
+    note = ''
+    if len(sizes) > room:
+        note = (f'Showing the {room} largest of {len(sizes)} clusters. '
+                'To see another one, pick it in the Cluster filter.')
+    return shown, note
+
+
 def share(values):
     known = values.dropna()
     return (known > 0).mean() * 100 if len(known) else np.nan
@@ -341,10 +377,12 @@ def compare_models(settings, infos):
     return table, better
 
 
-def model_agreement(labels, infos):
+def model_agreement(labels, infos, final=None):
     chosen = {model: info['chosen_column'] for model, info in infos.items() if info['chosen_column']}
     agreement = {}
     for first, second in combinations(chosen, 2):
+        if final in chosen and final not in (first, second):
+            continue
         a, b = labels[chosen[first]], labels[chosen[second]]
         keep = (a != -1) & (b != -1)
         agreement[(first, second)] = adjusted_rand_score(a[keep], b[keep]) if keep.sum() > 1 else np.nan
@@ -421,7 +459,7 @@ def cluster_rule(model, setting, X, clusters, reg_covar=1e-6):
         centers = np.array([X[clusters == c].mean(axis=0) for c in ids])
         return lambda point: int(ids[((centers - point) ** 2).sum(axis=1).argmin()])
 
-    if model == 'GMM':
+    if model in ('GMM', 'Bayesian GMM'):
         means = np.array([X[clusters == c].mean(axis=0) for c in ids])
         spread = np.array([X[clusters == c].var(axis=0) for c in ids]) + reg_covar
         weights = np.array([(clusters == c).mean() for c in ids])
@@ -521,7 +559,7 @@ class App(tk.Tk):
         width = min(self.resize(1200), self.winfo_screenwidth() - self.resize(40))
         height = min(self.resize(760), self.winfo_screenheight() - self.resize(100))
         self.geometry(f'{width}x{height}')
-        self.minsize(min(width, self.resize(1050)), min(height, self.resize(600)))
+        self.minsize(min(width, self.resize(1050)), min(height, self.resize(700)))
         self.configure(bg=LIGHT)
 
         self.set_style()
@@ -662,8 +700,8 @@ class App(tk.Tk):
         self.unit_table = self.create_table(properties, 15, True)
         self.unit_table.bind('<Double-1>', self.open_unit)
         self.unit_table.bind('<Return>', self.open_unit)
-        self.compare_table = self.create_table(compare, 4)
-        self.compare_text = ttk.Label(compare, justify='left')
+        self.compare_table = self.create_table(compare, len(MODELS))
+        self.compare_text = ttk.Label(compare, justify='left', wraplength=self.resize(1010))
         self.compare_text.pack(anchor='w', pady=(4, 0))
         self.compare_figure, self.compare_canvas = self.create_chart(compare)
 
@@ -941,7 +979,10 @@ class App(tk.Tk):
             self.profile_canvas.draw()
             return
 
-        table = profile(self.filtered, self.units, self.show_size)
+        shown, note = largest_clusters(self.filtered['cluster'], MAX_PROFILES)
+        table = profile(self.filtered[self.filtered['cluster'].isin(shown)], self.units, self.show_size)
+        if note:
+            self.profile_figure.suptitle(note, fontsize=9)
         base = table.loc['All units']
         difference = table - base
         largest = difference.drop(index='All units').abs().max().replace(0, np.nan)
@@ -1026,7 +1067,7 @@ class App(tk.Tk):
 
     def draw_map(self):
         self.map_figure.clear()
-        clusters = sorted(self.filtered['cluster'].unique(), key=lambda c: (c == -1, c))
+        clusters, note = largest_clusters(self.filtered['cluster'], MAX_MAPS)
         if not clusters:
             self.map_figure.text(0.5, 0.5, 'No units found', ha='center')
         else:
@@ -1042,6 +1083,8 @@ class App(tk.Tk):
                 ax.set(xticks=[], yticks=[])
             for ax in axes[len(clusters):]:
                 ax.axis('off')
+            if note:
+                self.map_figure.suptitle(note, fontsize=9)
             self.map_figure.supxlabel('PCA 1', fontsize=9)
             self.map_figure.supylabel('PCA 2', fontsize=9)
         self.map_canvas.draw()
@@ -1070,7 +1113,7 @@ class App(tk.Tk):
         table, better = compare_models(self.settings, self.infos)
         self.fill_table(self.compare_table, table)
 
-        agreement = model_agreement(self.labels, self.infos)
+        agreement = model_agreement(self.labels, self.infos, self.final['model'] if self.final else None)
         lines = []
         if better:
             lines.append('Better on each score (models with no noise): '
@@ -1086,27 +1129,33 @@ class App(tk.Tk):
                                      for (first, second), value in agreement.items()))
         else:
             lines.append('Agreement between chosen results (ARI): needs at least 2 models with a chosen result.')
+        for model, info in self.infos.items():
+            scores = self.settings[model]
+            chosen = scores[scores['column'] == info['chosen_column']]
+            if model in NEWER_MODELS and not chosen.empty and chosen['stability_ari_min'].iloc[0] < MIN_STABILITY:
+                lines.append(f"{model}'s clusters change with other random seeds (stability "
+                             f"{chosen['stability_ari_min'].iloc[0]:.2f}, the limit for K-Means and GMM is {MIN_STABILITY}).")
         if self.final:
             lines.append(f"Final model: {self.final['model']}, {self.final['setting']} ({self.final['status']}). "
                          'The reasons are in notebooks/model_selection.ipynb.')
         self.compare_text.config(text='\n'.join(lines))
 
         left, right = self.compare_figure.subplots(1, 2)
-        for (model, color, marker) in [('K-Means', BLUE, 'o'), ('Agglomerative', ORANGE, 's'), ('GMM', AQUA, '^')]:
+        for (model, color, marker) in [('K-Means', BLUE, 'o'), ('Agglomerative', ORANGE, 's'), ('GMM', AQUA, '^'),
+                                       ('Bayesian GMM', PURPLE, 'D')]:
             data = self.settings[model].sort_values('n_clusters')
             left.plot(data['n_clusters'], data['silhouette'], color=color, marker=marker, lw=2,
                       markersize=7, label=model)
         left.set(title='Silhouette by number of clusters', xlabel='Clusters', ylabel='Silhouette')
         left.legend(frameon=False, loc='center left', bbox_to_anchor=(1, 0.5))
 
-        dbscan = self.settings['DBSCAN']
-        right.scatter(dbscan['noise_ratio'] * 100, dbscan['silhouette'], s=36, color=BLUE, label='Setting')
-        chosen = self.infos['DBSCAN']['chosen_column']
-        if chosen:
-            best = dbscan[dbscan['column'] == chosen].iloc[0]
-            right.scatter([best['noise_ratio'] * 100], [best['silhouette']], s=140, facecolors='none',
-                          edgecolors=DARK, linewidths=2, label='Chosen')
-        right.set(title='DBSCAN settings', xlabel='Noise %', ylabel='Silhouette (no noise)')
+        for model, color in [('DBSCAN', BLUE), ('HDBSCAN', ORANGE)]:
+            data = self.settings[model]
+            right.scatter(data['noise_ratio'] * 100, data['silhouette'], s=36, color=color, label=model)
+            best = data[data['column'] == self.infos[model]['chosen_column']]
+            right.scatter(best['noise_ratio'] * 100, best['silhouette'], s=140, facecolors='none',
+                          edgecolors=DARK, linewidths=2, label='Chosen' if model == 'HDBSCAN' else None)
+        right.set(title='DBSCAN and HDBSCAN settings', xlabel='Noise %', ylabel='Silhouette (no noise)')
         right.legend(frameon=False, loc='center left', bbox_to_anchor=(1, 0.5))
 
         for ax in (left, right):

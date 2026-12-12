@@ -1,0 +1,7 @@
+{
+  "model": "HDBSCAN",
+  "status": "final",
+  "chosen": "hdbscan_mcs_60_ms_auto",
+  "features_hash": "fe3c4d4d88bd6afd1c332cb61dbbc2880f12082e4eef55708e7f3fc93cfeb5f3",
+  "cleaned_hash": "80b14b8208869fd4a001fe773c5dacddadc85af53a7088fac642fe363eb5d993"
+}

@@ -21,8 +21,10 @@ Rules copied from the existing notebooks:
 Outputs
   results/newer_models_results.csv   every setting that was tried
   results/models_comparison.csv      one row per model appended, existing rows kept
-  results/bayesian_gmm_labels.csv    row_id + cluster of the chosen BGMM setting
-  results/hdbscan_labels.csv         row_id + cluster of the chosen HDBSCAN setting
+  results/bayesian_gmm_labels.csv    row_id + clusters of every BGMM setting
+  results/hdbscan_labels.csv         row_id + clusters of every HDBSCAN setting
+  results/bayesian_gmm_info.json     chosen setting and data hashes, used by the GUI
+  results/hdbscan_info.json          chosen setting and data hashes, used by the GUI
 
 Run from the repo root:
 
@@ -33,6 +35,8 @@ Needs: pandas, numpy, scikit-learn. HDBSCAN needs scikit-learn 1.3 or newer, or 
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sys
 import warnings
 from pathlib import Path
@@ -52,6 +56,7 @@ warnings.filterwarnings("ignore", category=RuntimeWarning)
 
 ROOT = Path(__file__).resolve().parents[1]
 FEATURES_FILE = ROOT / "data" / "clean" / "prepared_features.csv"
+CLEANED_FILE = ROOT / "data" / "clean" / "cleaned_data.csv"
 RESULTS_DIR = ROOT / "results"
 COMPARISON_FILE = RESULTS_DIR / "models_comparison.csv"
 NEW_RESULTS_FILE = RESULTS_DIR / "newer_models_results.csv"
@@ -99,6 +104,7 @@ RESULTS_COLUMNS = [
     "davies_bouldin",
     "calinski_harabasz",
     "stability_ari_min",
+    "label_column",
 ]
 
 
@@ -186,8 +192,9 @@ def stability_ari(fit_predict, values: np.ndarray) -> float:
     return float(min(scores))
 
 
-def run_bayesian_gmm(values: np.ndarray) -> tuple[pd.DataFrame, dict, np.ndarray, str]:
+def run_bayesian_gmm(values: np.ndarray) -> tuple[pd.DataFrame, dict, dict, str]:
     rows = []
+    all_labels = {}
     best = None
 
     for n_components in BGMM_COMPONENTS:
@@ -209,19 +216,19 @@ def run_bayesian_gmm(values: np.ndarray) -> tuple[pd.DataFrame, dict, np.ndarray
         stats["model"] = "Bayesian GMM"
         stats["setting"] = f"components={n_components}, dirichlet_process"
         stats["params"] = f"n_components={n_components}"
+        stats["label_column"] = f"bgmm_components_{n_components}"
+        all_labels[stats["label_column"]] = labels
         rows.append(stats)
 
         if is_allowed(stats) and (best is None or stats["silhouette"] > best["silhouette"]):
-            best = dict(stats, labels=labels)
+            best = stats
 
     table = pd.DataFrame(rows)
     if best is None:
         print("WARNING: no Bayesian GMM setting passed the rules; nothing to add for this model.")
-        return table, {}, np.array([]), ""
+        return table, {}, all_labels, ""
 
-    chosen = {k: v for k, v in best.items() if k != "labels"}
-    column = f"bgmm_components_{best['params'].split('=')[1]}"
-    return table, chosen, best["labels"], column
+    return table, best, all_labels, best["label_column"]
 
 
 def hdbscan_backend():
@@ -243,11 +250,12 @@ def hdbscan_backend():
         )
 
 
-def run_hdbscan(values: np.ndarray) -> tuple[pd.DataFrame, dict, np.ndarray, str]:
+def run_hdbscan(values: np.ndarray) -> tuple[pd.DataFrame, dict, dict, str]:
     hdbscan_class, backend = hdbscan_backend()
     print(f"HDBSCAN backend: {backend}")
 
     rows = []
+    all_labels = {}
     best = None
     for min_cluster_size in HDBSCAN_MIN_CLUSTER_SIZES:
         for min_samples in HDBSCAN_MIN_SAMPLES:
@@ -259,29 +267,39 @@ def run_hdbscan(values: np.ndarray) -> tuple[pd.DataFrame, dict, np.ndarray, str
             stats["model"] = "HDBSCAN"
             stats["setting"] = f"min_cluster_size={min_cluster_size}, min_samples={min_samples}"
             stats["params"] = f"min_cluster_size={min_cluster_size}, min_samples={min_samples}"
+            stats["label_column"] = f"hdbscan_mcs_{min_cluster_size}_ms_{min_samples or 'auto'}"
+            all_labels[stats["label_column"]] = labels
             rows.append(stats)
 
             if is_allowed(stats) and (best is None or stats["silhouette"] > best["silhouette"]):
-                best = dict(stats, labels=labels)
+                best = stats
 
     table = pd.DataFrame(rows)
     if best is None:
         print("WARNING: no HDBSCAN setting passed the rules; nothing to add for this model.")
-        return table, {}, np.array([]), ""
+        return table, {}, all_labels, ""
 
-    chosen = {k: v for k, v in best.items() if k != "labels"}
-    parts = dict(p.split("=") for p in best["params"].split(", "))
-    column = f"hdbscan_mcs_{parts['min_cluster_size']}_ms_{parts['min_samples']}".replace("None", "auto")
-    return table, chosen, best["labels"], column
+    return table, best, all_labels, best["label_column"]
 
 
-def write_labels(name: str, row_id: pd.Series, labels: np.ndarray, column: str) -> None:
-    if len(labels) == 0:
-        return
-    frame = pd.DataFrame({"row_id": row_id.to_numpy(), column: labels})
+def file_hash(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def write_labels(name: str, model: str, row_id: pd.Series, labels: dict, column: str) -> None:
+    """Save the clusters of every setting, and the chosen one with the data hashes for the GUI."""
+    frame = pd.DataFrame({"row_id": row_id.to_numpy(), **labels})
     path = RESULTS_DIR / f"{name}_labels.csv"
     frame.to_csv(path, index=False)
-    print(f"Wrote {path.relative_to(ROOT)} ({len(frame)} rows, column {column})")
+    info = {
+        "model": model,
+        "status": "final",
+        "chosen": column or None,
+        "features_hash": file_hash(FEATURES_FILE),
+        "cleaned_hash": file_hash(CLEANED_FILE),
+    }
+    (RESULTS_DIR / f"{name}_info.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+    print(f"Wrote {path.relative_to(ROOT)} ({len(frame)} rows, {len(labels)} settings, chosen {column or 'none'})")
 
 
 def save_tried_tables(tables: list[pd.DataFrame]) -> pd.DataFrame:
@@ -380,8 +398,8 @@ def main() -> None:
 
     bgmm_table, bgmm_chosen, bgmm_labels, bgmm_column = run_bayesian_gmm(values)
     all_rows.append(bgmm_table)
+    write_labels("bayesian_gmm", "Bayesian GMM", row_id, bgmm_labels, bgmm_column)
     if bgmm_chosen:
-        write_labels("bayesian_gmm", row_id, bgmm_labels, bgmm_column)
         comparison_rows.append(
             {
                 "model": "Bayesian GMM",
@@ -401,8 +419,8 @@ def main() -> None:
 
     hdbscan_table, hdbscan_chosen, hdbscan_labels, hdbscan_column = run_hdbscan(values)
     all_rows.append(hdbscan_table)
+    write_labels("hdbscan", "HDBSCAN", row_id, hdbscan_labels, hdbscan_column)
     if hdbscan_chosen:
-        write_labels("hdbscan", row_id, hdbscan_labels, hdbscan_column)
         comparison_rows.append(
             {
                 "model": "HDBSCAN",

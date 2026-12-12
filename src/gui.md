@@ -4,7 +4,7 @@ File: `src/gui.py`
 
 This is a simple desktop app to explore and compare the clusters from all four models: K-Means, Agglomerative, DBSCAN and GMM, and to see which cluster a new unit goes to. It doesn't train the models. It uses the results saved by `notebooks/kmeans.ipynb`, `notebooks/agglomerative.ipynb`, `notebooks/dbscan.ipynb` and `notebooks/gmm.ipynb`, and the pipeline saved by `notebooks/data_preprocessing.ipynb`.
 
-**The results are preliminary.** The GUI shows a warning until the data is fixed and the team agrees on the final results.
+**The results are final.** If a model notebook is run with its status set back to `preliminary`, the GUI shows a warning.
 
 ## How to run it
 

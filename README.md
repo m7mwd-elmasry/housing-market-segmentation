@@ -13,6 +13,34 @@ An unsupervised machine-learning project that applies clustering techniques to h
 - Interpret the resulting clusters and communicate the findings.
 - Provide a GUI for exploring the identified segments.
 
+## Dataset
+
+`data/realestate dataset.csv` has 27,396 listings and 46 columns. It was merged from the unit availability reports of real estate developers in Egypt (Palm Hills, Hyde Park and Mountain View), collected through Nawy Partner. After cleaning there are 5,864 unique units and 137 features. The sources and columns are described in [data/data_knowledge.md](data/data_knowledge.md), the merge in [data/merging.md](data/merging.md) and the cleaning in [data/cleaning.md](data/cleaning.md).
+
+## Final Results
+
+| Model | Chosen setting | Clusters | Noise | Silhouette | Davies-Bouldin | Calinski-Harabasz |
+|---|---|---|---|---|---|---|
+| **K-Means (final model)** | k = 2 | 2 | 0% | 0.283 | 1.542 | 1,682.1 |
+| Agglomerative | k = 3, complete linkage | 3 | 0% | 0.289 | 1.379 | 1,059.1 |
+| DBSCAN | eps 2.65, min_samples 100 | 12 | 29.3% | 0.361 | 1.053 | 957.3 |
+| GMM | none passed the limits | - | - | - | - | - |
+| Bayesian GMM (newer variant) | 10 components | 10 | 0% | 0.211 | 1.859 | 841.9 |
+| HDBSCAN (newer variant) | min_cluster_size 60 | 29 | 28.9% | 0.564 | 0.802 | 1,059.8 |
+
+Higher is better for Silhouette and Calinski-Harabasz, and lower is better for Davies-Bouldin. The scores of DBSCAN and HDBSCAN leave out their noise units, so they can't be compared directly with the others.
+
+**The final model is K-Means with k = 2.** It puts every unit in a segment, gives the same clusters with other random seeds and on random parts of the data (ARI 1.00), and can place a new unit. Agglomerative has a slightly higher silhouette, but its third cluster comes from how one set of reports was filled in. The full reasons are in `notebooks/model_selection.ipynb`.
+
+The two segments:
+
+| Segment | Units | Median price | Median BUA | Mostly |
+|---|---|---|---|---|
+| Units without land | 4,507 (76.9%) | 15.6M EGP | 140 sqm | Apartments |
+| Houses with land | 1,357 (23.1%) | 29.2M EGP | 210 sqm | Villas and townhouses |
+
+All the scores are in `results/models_comparison.csv`, and every setting that was tried is in `results/hyperparameter_tuning_results.csv` and `results/newer_models_results.csv`.
+
 ## Repository Structure
 
 ```text
@@ -84,7 +112,7 @@ Create a local virtual environment, then install the packages used by the notebo
 
 ```bash
 python -m venv .venv
-.venv\\Scripts\\python -m pip install pandas matplotlib scikit-learn jupyter
+.venv\\Scripts\\python -m pip install pandas matplotlib seaborn "scikit-learn>=1.3" jupyter
 ```
 
 The repository no longer contains a `requirements.txt`. Use the Python version agreed by the team. Do not commit virtual environments, local configuration files, or secrets.

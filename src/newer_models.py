@@ -26,9 +26,9 @@ Outputs
 
 Run from the repo root:
 
-    python newer_models.py
+    python src/newer_models.py
 
-Needs: pandas, numpy, scikit-learn. See the run sheet for the exact installs.
+Needs: pandas, numpy, scikit-learn. HDBSCAN needs scikit-learn 1.3 or newer, or the hdbscan package.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ from sklearn.mixture import BayesianGaussianMixture
 warnings.filterwarnings("ignore", category=UserWarning)
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 FEATURES_FILE = ROOT / "data" / "clean" / "prepared_features.csv"
 RESULTS_DIR = ROOT / "results"
 COMPARISON_FILE = RESULTS_DIR / "models_comparison.csv"
@@ -314,6 +314,7 @@ def append_to_comparison(new_rows: list[dict]) -> None:
     # Running the script twice must not duplicate rows.
     existing = existing[~existing["model"].isin(NEW_MODEL_NAMES)]
     combined = pd.concat([existing, pd.DataFrame(new_rows)[COMPARISON_COLUMNS]], ignore_index=True)
+    combined = combined.astype({'n_clusters': 'Int64', 'smallest_cluster': 'Int64'})
     combined.to_csv(COMPARISON_FILE, index=False)
     print(f"Updated {COMPARISON_FILE.relative_to(ROOT)}: {len(existing)} existing rows + {len(new_rows)} new rows")
 
@@ -393,7 +394,7 @@ def main() -> None:
                 "davies_bouldin": bgmm_chosen["davies_bouldin"],
                 "calinski_harabasz": bgmm_chosen["calinski_harabasz"],
                 "scored_on": "all units",
-                "status": "preliminary",
+                "status": "final",
             }
         )
         chosen_summary.append(("Bayesian GMM", bgmm_chosen))
@@ -414,7 +415,7 @@ def main() -> None:
                 "davies_bouldin": hdbscan_chosen["davies_bouldin"],
                 "calinski_harabasz": hdbscan_chosen["calinski_harabasz"],
                 "scored_on": "units that are not noise",
-                "status": "preliminary",
+                "status": "final",
             }
         )
         chosen_summary.append(("HDBSCAN", hdbscan_chosen))
